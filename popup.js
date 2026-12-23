@@ -1741,13 +1741,16 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
             const kemasan = curr.totalKemasan || (curr.packageQty ? `${curr.packageQty} ${curr.packageType || 'Colli'}` : 'Multiple Colli / Karton');
             const bruto = curr.grossWeight || curr.totalGrossWeightKGM || '-';
             const netto = curr.netWeight || curr.totalNetWeightKGM || '-';
+            const contInfo = Array.isArray(curr.containers) && curr.containers.length > 0
+                ? ` • Kontainer: ${curr.containers.length} (${curr.containers.map(c => c.nomor).join(', ')})`
+                : '';
             if (lblItemPreviewTitle) lblItemPreviewTitle.textContent = `5. Kemasan & Peti Kemas`;
-            if (lblItemPreviewDesc) lblItemPreviewDesc.textContent = `Kemasan: ${kemasan} • Bruto: ${bruto} Kg • Netto: ${netto} Kg`;
+            if (lblItemPreviewDesc) lblItemPreviewDesc.textContent = `Kemasan: ${kemasan} • Bruto: ${bruto} Kg • Netto: ${netto} Kg${contInfo}`;
             if (lblBtnInjectText) lblBtnInjectText.textContent = `Masukkan Data Kemasan ke CEISA ▶`;
         } else if (currentSection === 'transaksi') {
-            const valuta = curr.currency || curr.valuta || 'USD';
-            const invAmt = curr.invoiceAmount || curr.amount || '0';
-            const incoterm = curr.incoterm || 'FOB';
+            const valuta = (curr.valutaHeader ? curr.valutaHeader.split(/[\s-]+/)[0] : '') || curr.currency || curr.valuta || 'USD';
+            const invAmt = curr.nilaiEksporHeader || curr.invoiceAmount || curr.amount || '0';
+            const incoterm = curr.incotermsTransaksi || curr.incoterm || 'FOB';
             if (lblItemPreviewTitle) lblItemPreviewTitle.textContent = `6. Transaksi: ${incoterm} ${valuta} ${invAmt}`;
             if (lblItemPreviewDesc) lblItemPreviewDesc.textContent = `Valuta: ${valuta} • Nilai: ${invAmt} • Cara Bayar: TUNAI/BIASA`;
             if (lblBtnInjectText) lblBtnInjectText.textContent = `Masukkan Data Transaksi ke CEISA ▶`;

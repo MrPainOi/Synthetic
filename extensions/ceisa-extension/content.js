@@ -3142,12 +3142,13 @@
         }
 
         if (section === "transaksi") {
-            const valuta = item.currency || item.valuta || "USD";
-            const kurs = item.exchangeRate || item.kurs || item.ndpbm || "";
-            const incoterm = item.incoterm || item.jenisTransaksi || "FOB";
-            const invAmt = item.invoiceAmount || item.nilaiInvoice || item.fob || item.amount || "";
-            const freight = item.freightAmount || item.freight || "";
-            const asuransi = item.insuranceAmount || item.asuransi || "";
+            const rawValuta = item.currency || item.valuta || (item.valutaHeader ? String(item.valutaHeader).split(/[\s-]+/)[0] : "") || "USD";
+            const valuta = String(rawValuta).trim();
+            const kurs = item.exchangeRate || item.kurs || item.kursPabean || item.ndpbm || "";
+            const incoterm = item.incoterm || item.incotermsTransaksi || item.jenisTransaksi || "FOB";
+            const invAmt = item.invoiceAmount ?? item.nilaiEksporHeader ?? item.nilaiInvoice ?? item.fob ?? item.amount ?? "";
+            const freight = item.freightAmount ?? item.freightHeader ?? item.freight ?? "";
+            const asuransi = item.insuranceAmount ?? item.asuransiHeader ?? item.asuransi ?? "";
             const jnsAsuransi = item.insuranceType || "LN";
 
             const valInp = findFieldByKeywords(["kodeValuta", "valuta", "mata uang", "currency"], container);
@@ -3551,6 +3552,64 @@
         }
     }
 
+    async function fillMultiPetiKemasOnCeisa(containersList) {
+        if (!Array.isArray(containersList) || containersList.length === 0) return 0;
+
+        // Cari card Peti Kemas yang memiliki tombol + Tambah
+        const findPetiKemasAddBtn = () => {
+            const cards = Array.from(document.querySelectorAll(".ant-card, .ceisa-form-card, .card, section, div"));
+            for (const card of cards) {
+                if (isElementHiddenOrInactive(card)) continue;
+                const head = card.querySelector(".ant-card-head-title, .ceisa-card-title, h3, h4, strong, span");
+                const headTxt = (head?.textContent || "").toLowerCase();
+                if (headTxt.includes("peti kemas") || headTxt.includes("kontainer")) {
+                    const addBtn = findVisibleActionButton([/^\s*\+?\s*tambah\b/i], card);
+                    if (addBtn) return addBtn;
+                }
+            }
+            return null;
+        };
+
+        const addBtnInitial = findPetiKemasAddBtn();
+        if (!addBtnInitial) return 0;
+
+        let added = 0;
+        for (const cont of containersList) {
+            const addBtn = findPetiKemasAddBtn();
+            if (!addBtn) break;
+            addBtn.click();
+
+            await waitUntilCondition(() => Boolean(document.querySelector(".ant-modal-content, .ant-drawer-content")), 1200, 100);
+            const modalScope = document.querySelector(".ant-modal-content, .ant-drawer-content") || findCeisaTargetContainer();
+
+            _pendingAntSelectTasks.length = 0;
+            const numInp = findFieldByKeywords(["nomorKontainer", "nomor peti kemas", "nomor container", "nomor"], modalScope, { preferredKind: "text" });
+            if (numInp && cont.nomor) setNativeInputValue(numInp, cont.nomor);
+
+            const sizeVal = cont.ukuranLabel || (cont.ukuran ? `${cont.ukuran} FEET` : "40 FEET");
+            const szInp = findFieldByKeywords(["ukuranKontainer", "ukuran peti kemas", "ukuran"], modalScope, { preferredKind: "select" });
+            if (szInp) setNativeInputValue(szInp, sizeVal);
+
+            const muatanInp = findFieldByKeywords(["jenisMuatan", "jenis muatan", "status kontainer"], modalScope, { preferredKind: "select" });
+            if (muatanInp && cont.jenisMuatan) setNativeInputValue(muatanInp, cont.jenisMuatan);
+
+            const tipeInp = findFieldByKeywords(["tipeKontainer", "tipe peti kemas", "tipe"], modalScope, { preferredKind: "select" });
+            if (tipeInp && cont.tipe) setNativeInputValue(tipeInp, cont.tipe);
+
+            await flushPendingAntSelectDropdowns();
+            await sleepMs(150);
+
+            const saveModalBtn = findVisibleActionButton([/^\s*simpan\b/i, /^\s*ok\b/i, /simpan/i], modalScope);
+            if (saveModalBtn) {
+                saveModalBtn.click();
+                await waitUntilCondition(() => !document.querySelector(".ant-modal-content, .ant-drawer-content"), 2000, 100);
+                await sleepMs(150);
+            }
+            if (numInp && cont.nomor) added++;
+        }
+        return added;
+    }
+
     async function handleCeisaAutoInputRowAsync(message) {
         if (!message || typeof message !== "object") {
             return { ok: false, message: "Payload tidak valid." };
@@ -3593,6 +3652,14 @@
         _pendingAntSelectTasks.length = 0;
         const result = handleCeisaAutoInputRow(message);
         await flushPendingAntSelectDropdowns();
+
+        if (!isSectionDisabled && section === "kemasan" && Array.isArray(message.item?.containers) && message.item.containers.length > 0) {
+            const addedContainers = await fillMultiPetiKemasOnCeisa(message.item.containers);
+            if (addedContainers > 0 && result) {
+                result.ok = true;
+                result.message = `${result.message || 'Data kemasan'} | ${addedContainers} Peti Kemas ditambahkan.`;
+            }
+        }
 
         if (result && result.ok && !result.skipped && message.saveAfterFill === true && (section === "barang" || section === "dokumen")) {
             await sleepMs(180);

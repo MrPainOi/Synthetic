@@ -323,8 +323,10 @@ function collectFormData() {
         voyageNumber: document.getElementById('voyageNumber')?.value || '',
         benderaPengangkut: document.getElementById('benderaPengangkut')?.value || '',
         tglPerkiraanEkspor: document.getElementById('tglPerkiraanEkspor')?.value || '',
+        pengangkutContainerInfo: document.getElementById('pengangkutContainerInfo')?.value || '',
         // Tab Kemasan & Peti Kemas
         containerNumber: document.getElementById('containerNumber')?.value || '',
+        containers: Array.isArray(window._pebContainersList) ? window._pebContainersList : [],
         segelKontainer: document.getElementById('segelKontainer')?.value || '',
         totalKemasan: document.getElementById('totalKemasan')?.value || '',
         merekKemasan: document.getElementById('merekKemasan')?.value || '',
@@ -661,13 +663,25 @@ function loadDraftData(data, shouldSave = true) {
 
     setVal('containerNumber', data.containerNumber);
     setVal('segelKontainer', data.segelKontainer || (data.containerNumber && data.containerNumber.includes('/') ? data.containerNumber.split('/')[1].trim() : 'WHLW 184912'));
+    syncPebContainersFromData(data);
     setVal('totalKemasan', data.totalKemasan);
     setVal('merekKemasan', data.merekKemasan || 'AC DELCO / VALEO');
 
-    setVal('valutaHeader', data.valutaHeader || 'USD - US DOLLAR');
-    setVal('kursPabean', data.kursPabean || '15,850.00');
+    const resolvePebValutaOption = (rawCur) => {
+        const c = String(rawCur || '').trim().toUpperCase();
+        if (!c) return '';
+        if (c.startsWith('IDR') || c.includes('RUPIAH')) return 'IDR - RUPIAH';
+        if (c.startsWith('SGD')) return 'SGD - SINGAPORE DOLLAR';
+        if (c.startsWith('EUR')) return 'EUR - EURO';
+        if (c.startsWith('CNY') || c.startsWith('RMB')) return 'CNY - YUAN RENMINBI';
+        if (c.startsWith('USD')) return 'USD - US DOLLAR';
+        return rawCur;
+    };
+    const resolvedValuta = resolvePebValutaOption(data.valutaHeader || data.currency) || 'USD - US DOLLAR';
+    setVal('valutaHeader', resolvedValuta);
+    setVal('kursPabean', data.kursPabean || (resolvedValuta.startsWith('IDR') ? '1.0000' : '15,850.00'));
     setVal('incotermsTransaksi', data.incotermsTransaksi || data.caraDagang || 'FOB - FREE ON BOARD');
-    setVal('nilaiEksporHeader', data.nilaiEksporHeader || '13,264.00');
+    setVal('nilaiEksporHeader', data.nilaiEksporHeader || (data.invoiceAmount ? Number(data.invoiceAmount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '13,264.00'));
     setVal('freightHeader', data.freightHeader || '0.00');
     setVal('asuransiHeader', data.asuransiHeader || '0.00');
     setVal('caraBayarTransaksi', data.caraBayarTransaksi || data.caraBayar || '2 - PEMBAYARAN KEMUDIAN');
@@ -1488,7 +1502,8 @@ function updateLiveKPIs() {
     let totalNet = 0;
     let totalGross = 0;
     let totalAmt = 0;
-    let currency = 'USD';
+    const valutaVal = document.getElementById('valutaHeader')?.value || 'USD - US DOLLAR';
+    let currency = valutaVal.split(/[\s-]+/)[0].toUpperCase() || 'USD';
     let mainUnit = 'PCE';
     let mainPackUnit = 'BX';
     const packValues = [];
@@ -1542,6 +1557,15 @@ function updateLiveKPIs() {
     const kpiGross = document.getElementById('kpiTotalGross');
     if (kpiGross) kpiGross.textContent = totalGross > 0 ? `${totalGross.toLocaleString('en-US', { minimumFractionDigits: 2 })} Kg` : '-';
 
+    const netHeaderInput = document.getElementById('totalNetWeightKGM');
+    const grossHeaderInput = document.getElementById('totalGrossWeightKGM');
+    if (netHeaderInput && (!netHeaderInput.value || netHeaderInput.value === '0') && totalNet > 0) {
+        netHeaderInput.value = `${totalNet.toFixed(2)} KGS`;
+    }
+    if (grossHeaderInput && (!grossHeaderInput.value || grossHeaderInput.value === '0') && totalGross > 0) {
+        grossHeaderInput.value = `${totalGross.toFixed(2)} KGS`;
+    }
+
     const amtFormatted = `${currency} ${totalAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const kpiAmt = document.getElementById('kpiTotalAmount');
     if (kpiAmt) kpiAmt.textContent = totalAmt > 0 ? amtFormatted : '-';
@@ -1550,6 +1574,111 @@ function updateLiveKPIs() {
     if (headerNilai && totalAmt > 0) {
         headerNilai.value = totalAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
+}
+
+window._pebContainersList = [];
+
+function parsePebContainersFromRaw(rawText, existingList, defaultSeal = '') {
+    const out = [];
+    const seen = new Set();
+    const addEntry = (item) => {
+        if (!item) return;
+        const nomor = String(item.nomor || item.containerNumber || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (!nomor || nomor.length < 4 || seen.has(nomor)) return;
+        seen.add(nomor);
+        const sizeMatch = String(item.ukuran || item.size || '').match(/(20|40|45)/);
+        const ukuran = sizeMatch ? sizeMatch[1] : '40';
+        out.push({
+            seri: out.length + 1,
+            nomor,
+            ukuran,
+            ukuranLabel: `${ukuran} FEET`,
+            jenisMuatan: item.jenisMuatan || '8 - FCL',
+            tipe: item.tipe || 'General / Dry Cargo',
+            seal: String(item.seal || defaultSeal || '').trim()
+        });
+    };
+
+    if (Array.isArray(existingList)) {
+        existingList.forEach(c => typeof c === 'string' ? parsePebContainersFromRaw(c, null, defaultSeal).forEach(addEntry) : addEntry(c));
+    }
+    if (rawText && typeof rawText === 'string') {
+        rawText.split(/[,\n;&]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
+            const m = part.match(/(?:\(\s*\d+\s*[xX*]\s*(20|40|45)\s*\)\s*)?([A-Z]{4})\s*(\d{6,8})(?:\s*\/\s*([A-Z0-9 -]+))?/i);
+            if (m) {
+                addEntry({ nomor: (m[2] + m[3]).toUpperCase(), ukuran: m[1] || '40', seal: m[4] || defaultSeal });
+            } else {
+                const toks = part.match(/[A-Z]{4}\s*\d{6,8}/gi);
+                if (toks) {
+                    const sz = part.match(/\b(20|40|45)\b/)?.[1] || '40';
+                    toks.forEach(tok => addEntry({ nomor: tok.replace(/\s+/g, ''), ukuran: sz, seal: defaultSeal }));
+                }
+            }
+        });
+    }
+    return out;
+}
+
+function renderPebContainersTable(list = window._pebContainersList) {
+    const tbody = document.getElementById('pebContainerTableBody');
+    const infoEl = document.getElementById('pengangkutContainerInfo');
+    const tipeEl = document.getElementById('tipeKontainer');
+    const cntInput = document.getElementById('containerNumber');
+
+    const safeList = Array.isArray(list) ? list : [];
+    window._pebContainersList = safeList;
+
+    if (infoEl) {
+        infoEl.value = safeList.map(c => `(1x${c.ukuran}) ${c.nomor}`).join(', ');
+    }
+    if (cntInput && safeList.length > 0 && !cntInput.value) {
+        cntInput.value = safeList.map(c => c.nomor).join(', ');
+    }
+    if (tipeEl && safeList.length > 0) {
+        tipeEl.value = `${safeList[0].ukuran} FEET / FULL CONTAINER LOAD (FCL)`;
+    }
+
+    if (!tbody) return;
+    if (safeList.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: #94a3b8; padding: 10px;">Belum ada data peti kemas.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = '';
+    safeList.forEach((c, idx) => {
+        c.seri = idx + 1;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td style="text-align: center; font-family: var(--font-mono); font-weight: 600;">${c.seri}</td>
+            <td style="font-family: var(--font-mono); font-weight: 600;">${escapeHtml(c.nomor)}</td>
+            <td>${escapeHtml(c.ukuranLabel || `${c.ukuran} FEET`)}</td>
+            <td>${escapeHtml(c.jenisMuatan || '8 - FCL')}</td>
+            <td>${escapeHtml(c.tipe || 'General / Dry Cargo')}</td>
+            <td style="font-family: var(--font-mono);">${escapeHtml(c.seal || '-')}</td>
+            <td style="text-align: center;">
+                <button type="button" class="btn-ceisa-sub btn-del-peb-container" data-idx="${idx}" title="Hapus Kontainer">Hapus</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+
+    tbody.querySelectorAll('.btn-del-peb-container').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const idx = parseInt(btn.getAttribute('data-idx'), 10);
+            window._pebContainersList.splice(idx, 1);
+            renderPebContainersTable(window._pebContainersList);
+            triggerAutoSave();
+        });
+    });
+}
+
+function syncPebContainersFromData(data = {}) {
+    const parsed = parsePebContainersFromRaw(
+        data.pengangkutContainerInfo || data.containerNumber || '',
+        data.containers,
+        data.segelKontainer || ''
+    );
+    renderPebContainersTable(parsed);
 }
 
 function parseNum(str) {
@@ -3400,6 +3529,26 @@ document.addEventListener('DOMContentLoaded', () => {
     // 8. Bottom Action Dock Buttons
     const btnResetDraft = document.getElementById('btnResetDraft');
     if (btnResetDraft) btnResetDraft.addEventListener('click', resetDraftForm);
+
+    const btnAddCont = document.getElementById('btnAddContainer');
+    if (btnAddCont) {
+        btnAddCont.addEventListener('click', () => {
+            const rawNo = prompt('Masukkan Nomor Kontainer (contoh: (1x40) CIMU0654728 atau CIMU0654728):');
+            if (!rawNo || !rawNo.trim()) return;
+            const parsedNew = parsePebContainersFromRaw(rawNo.trim(), [], document.getElementById('segelKontainer')?.value || '');
+            if (parsedNew.length > 0) {
+                parsedNew.forEach(entry => {
+                    if (!window._pebContainersList.some(c => c.nomor === entry.nomor)) {
+                        window._pebContainersList.push(entry);
+                    }
+                });
+                const cntInput = document.getElementById('containerNumber');
+                if (cntInput) cntInput.value = window._pebContainersList.map(c => c.nomor).join(', ');
+                renderPebContainersTable(window._pebContainersList);
+                triggerAutoSave();
+            }
+        });
+    }
 
     const btnExportJson = document.getElementById('btnExportJson');
     if (btnExportJson) btnExportJson.addEventListener('click', exportJsonDraft);
